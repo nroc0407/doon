@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DOOM - CLEAN UI VERSION</title>
+    <style>
+        body {
+            background-color: #050000;
+            color: #d00;
+            font-family: 'Impact', 'Arial Black', sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            transition: background-color 0.5s ease;
+            user-select: none;
+        }
+
+        /* 연주 중일 때 배경색만 아주 살짝 밝아짐 (흔들림 삭제) */
+        body.playing {
+            background-color: #110000;
+        }
+
+        .container {
+            text-align: center;
+            z-index: 10;
+        }
+
+        /* 깔끔하고 정적인 둠 타이틀 */
+        #play-btn {
+            font-size: 13rem;
+            letter-spacing: -8px;
+            margin: 0;
+            cursor: pointer;
+            color: #cc1100;
+            text-shadow: 0 5px 0 #600, 0 10px 0 #300;
+            transition: color 0.2s, transform 0.1s, text-shadow 0.1s;
+            transform: scaleY(1.3);
+        }
+
+        #play-btn:hover {
+            color: #ff2200;
+        }
+
+        /* 클릭할 때만 버튼이 눌리는 기본적인 효과 */
+        #play-btn:active {
+            transform: scaleY(1.3) translateY(5px);
+            text-shadow: 0 0px 0 #600, 0 5px 0 #300;
+        }
+
+        .subtitle {
+            margin-top: 50px;
+            font-size: 1.2rem;
+            letter-spacing: 6px;
+            color: #882200;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <div id="play-btn" title="Click to Play">DOOM</div>
+    </div>
+
+    <script>
+        let audioCtx;
+        const playBtn = document.getElementById('play-btn');
+        let isPlaying = false;
+
+        // [ 음계 주파수 데이터베이스 ]
+        const freqs = {
+            'E2': 82.41, 'G2': 98.00, 'A2': 110.00, 'Bb2': 116.54, 'B2': 123.47,
+            'C3': 130.81, 'Db3': 138.59, 'D3': 146.83, 'Eb3': 155.56, 'E3': 164.81, 'F3': 174.61, 'G3': 196.00, 'A3': 220.00, 'Bb3': 233.08, 'B3': 246.94,
+            'C4': 261.63, 'D4': 293.66, 'E4': 329.63, 'F4': 349.23, 'G4': 392.00, 'A4': 440.00, 'Bb4': 466.16, 'B4': 493.88,
+            'C5': 523.25, 'Db5': 554.37, 'D5': 587.33, 'Eb5': 622.25, 'E5': 659.25, 'F5': 698.46, 'G5': 783.99
+        };
+
+        // ==========================================
+        // 악보 1: 리듬 기타
+        // ==========================================
+        const riffE = ['E2', 'E2', 'E3', 'E2', 'E2', 'D3', 'E2', 'E2', 'C3', 'E2', 'E2', 'Bb2', 'E2', 'E2', 'B2', 'C3'];
+        const riffG = ['G2', 'G2', 'G3', 'G2', 'G2', 'F3', 'G2', 'G2', 'Eb3', 'G2', 'G2', 'D3', 'G2', 'G2', 'Db3', 'D3'];
+        
+        const track1_Rhythm = [
+            ...riffE, ...riffE, ...riffE, ...riffE, 
+            ...riffG, ...riffG,                     
+            ...riffE, ...riffE                      
+        ];
+
+        // ==========================================
+        // 악보 2: 리드 기타
+        // ==========================================
+        const empty = new Array(16).fill(null); 
+        const leadE = ['E4', 'E4', 'E5', 'E4', 'E4', 'D5', 'E4', 'E4', 'C5', 'E4', 'E4', 'Bb4', 'E4', 'E4', 'B4', 'C5'];
+        const leadG = ['G4', 'G4', 'G5', 'G4', 'G4', 'F5', 'G4', 'G4', 'Eb5', 'G4', 'G4', 'D5', 'G4', 'G4', 'Db5', 'D5'];
+        const shredFill = ['E5', 'D5', 'C5', 'Bb4', 'A4', 'G4', 'F4', 'E4', 'D4', 'C4', 'Bb3', 'A3', 'G3', 'F3', 'E3', 'D3'];
+
+        const track2_Lead = [
+            ...empty, ...empty,       
+            ...leadE, ...leadE,       
+            ...leadG, ...leadG,       
+            ...shredFill, ...leadE    
+        ];
+
+        playBtn.addEventListener('click', () => {
+            if (isPlaying) return;
+            isPlaying = true;
+            document.body.classList.add('playing');
+            playHeavyDoom();
+        });
+
+        function makeDistortionCurve(amount) {
+            const k = amount, n_samples = 44100, curve = new Float32Array(n_samples), deg = Math.PI / 180;
+            for (let i = 0; i < n_samples; ++i) {
+                let x = i * 2 / n_samples - 1;
+                curve[i] = (3 + k) * x * 20 * deg / (Math.PI + k * Math.abs(x));
+            }
+            return curve;
+        }
+
+        function playHeavyDoom() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const t = audioCtx.currentTime;
+            const stepTime = 0.135; 
+            const totalDuration = track1_Rhythm.length * stepTime;
+
+            const masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.7; 
+            masterGain.connect(audioCtx.destination);
+
+            const rhythmDist = audioCtx.createWaveShaper();
+            rhythmDist.curve = makeDistortionCurve(600);
+            const rhythmCab = audioCtx.createBiquadFilter();
+            rhythmCab.type = 'lowpass'; rhythmCab.frequency.value = 3000;
+            rhythmDist.connect(rhythmCab); rhythmCab.connect(masterGain);
+
+            const leadDist = audioCtx.createWaveShaper();
+            leadDist.curve = makeDistortionCurve(1000); 
+            const leadCab = audioCtx.createBiquadFilter();
+            leadCab.type = 'highpass'; leadCab.frequency.value = 500; 
+            leadDist.connect(leadCab); leadCab.connect(masterGain);
+
+            const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * stepTime, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < noiseBuffer.length; i++) output[i] = Math.random() * 2 - 1;
+
+            for (let i = 0; i < track1_Rhythm.length; i++) {
+                const time = t + (i * stepTime);
+
+                // 리듬 기타
+                if (track1_Rhythm[i]) {
+                    const osc = audioCtx.createOscillator();
+                    osc.type = 'sawtooth';
+                    osc.frequency.value = freqs[track1_Rhythm[i]];
+                    
+                    const gain = audioCtx.createGain();
+                    gain.gain.setValueAtTime(0, time);
+                    gain.gain.linearRampToValueAtTime(0.8, time + 0.01); 
+                    gain.gain.setValueAtTime(0.8, time + stepTime - 0.04);
+                    gain.gain.linearRampToValueAtTime(0, time + stepTime - 0.01);
+                    
+                    osc.connect(gain); gain.connect(rhythmDist);
+                    osc.start(time); osc.stop(time + stepTime);
+                }
+
+                // 리드 기타
+                if (track2_Lead[i]) {
+                    const leadOsc = audioCtx.createOscillator();
+                    leadOsc.type = 'square'; 
+                    leadOsc.frequency.value = freqs[track2_Lead[i]];
+                    
+                    const leadGain = audioCtx.createGain();
+                    leadGain.gain.setValueAtTime(0, time);
+                    leadGain.gain.linearRampToValueAtTime(0.9, time + 0.01); 
+                    leadGain.gain.setValueAtTime(0.9, time + stepTime - 0.02);
+                    leadGain.gain.linearRampToValueAtTime(0, time + stepTime);
+                    
+                    leadOsc.connect(leadGain); leadGain.connect(leadDist);
+                    leadOsc.start(time); leadOsc.stop(time + stepTime);
+                }
+
+                // 킥 드럼
+                if (i % 2 === 0 || i % 16 === 5 || i % 16 === 11) {
+                    const kick = audioCtx.createOscillator();
+                    const kickGain = audioCtx.createGain();
+                    kick.type = 'sine';
+                    kick.frequency.setValueAtTime(120, time);
+                    kick.frequency.exponentialRampToValueAtTime(0.01, time + 0.1);
+                    kickGain.gain.setValueAtTime(1.5, time);
+                    kickGain.gain.exponentialRampToValueAtTime(0.01, time + 0.1);
+                    kick.connect(kickGain); kickGain.connect(masterGain);
+                    kick.start(time); kick.stop(time + 0.15);
+                }
+                
+                // 스네어 드럼
+                if (i % 16 === 4 || i % 16 === 12) {
+                    const snare = audioCtx.createBufferSource();
+                    snare.buffer = noiseBuffer;
+                    const snareGain = audioCtx.createGain();
+                    snareGain.gain.setValueAtTime(1.2, time);
+                    snareGain.gain.exponentialRampToValueAtTime(0.01, time + 0.1);
+                    const snareFilter = audioCtx.createBiquadFilter();
+                    snareFilter.type = 'highpass'; snareFilter.frequency.value = 1000;
+                    snare.connect(snareFilter); snareFilter.connect(snareGain); snareGain.connect(masterGain);
+                    snare.start(time);
+                }
+            }
+
+            setTimeout(() => {
+                isPlaying = false;
+                document.body.classList.remove('playing');
+                setTimeout(() => { audioCtx.close(); }, 1000);
+            }, totalDuration * 1000 + 500);
+        }
+    </script>
+</body>
+</html>
